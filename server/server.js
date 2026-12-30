@@ -2,7 +2,7 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const { createYandex } = require('./yandex.js'), { createBitrix } = require('./bitrix.js');
 const WEB = path.join(__dirname, '..', 'web');
-const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2' };
 
 function createServer(env, deps = {}) {
   const ai = createYandex(env, deps.fetch), crm = createBitrix(env, deps.fetch, deps.pause);
