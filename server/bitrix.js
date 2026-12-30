@@ -90,13 +90,15 @@ function createBitrix(env, fetchFn = fetch, pause = ms => new Promise(r => setTi
     return (cache = { at: Date.now(), data: { models, skipped, absent: [] } }).data;
   }
 
+  // auto: свежая заявка, помощник ведёт её сам. Старым клиентам без команды менеджера не пишем.
+  const hours = env.BITRIX_AUTO_HOURS ? Number(env.BITRIX_AUTO_HOURS) : 24;
   async function requests() {
     const filter = entity === 'deal' ? { closed: 'N', ...(env.BITRIX_CATEGORY_ID ? { categoryId: Number(env.BITRIX_CATEGORY_ID) } : {}) } : {};
-    const b = await call('crm.item.list', { entityTypeId: kind.type, select: ['id', 'title', 'comments', 'contactId', 'stageSemanticId', ...(entity === 'lead' ? ['name'] : [])], filter, order: { id: 'DESC' }, start: 0 });
+    const b = await call('crm.item.list', { entityTypeId: kind.type, select: ['id', 'title', 'comments', 'contactId', 'createdTime', 'stageSemanticId', ...(entity === 'lead' ? ['name'] : [])], filter, order: { id: 'DESC' }, start: 0 });
     const items = (b.result.items || []).filter(x => entity === 'deal' || !x.stageSemanticId || x.stageSemanticId === 'P').slice(0, 20);
     const ids = [...new Set(items.map(x => x.contactId).filter(Boolean))], names = {};
     if (ids.length) for (const c of (await call('crm.item.list', { entityTypeId: 3, select: ['id', 'name'], filter: { '@id': ids } })).result.items || []) names[c.id] = c.name;
-    return items.map(x => ({ crmId: Number(x.id), name: plain(x.name || names[x.contactId]) || 'Клиент', topic: plain(x.title) || `Заявка ${x.id}`, text: plain(x.comments) }));
+    return items.map(x => ({ crmId: Number(x.id), name: plain(x.name || names[x.contactId]) || 'Клиент', topic: plain(x.title) || `Заявка ${x.id}`, text: plain(x.comments), auto: Date.now() - Date.parse(x.createdTime) < hours * 3600e3 }));
   }
 
   // Переписка из открытой линии, от старых сообщений к новым.

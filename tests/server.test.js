@@ -39,6 +39,14 @@ test('переписка: чтение чата, отправка только �
   assert.deepEqual((await on.post('chat', { id: 9 })).messages.map(m => [m.from, m.text]), [['client', 'Нужна коляска'], ['shop', 'Вес?']]);
   assert.match((await on.post('say', { id: 8, text: 'Вес?' })).reason, /нет открытого чата/);
 });
+test('сам помощник ведёт только свежие заявки', async t => {
+  const { db, env, post, b } = await setup(t); await seed(b, env, () => {});
+  db.deals[0].createdTime = new Date(Date.now() - 48 * 3600e3).toISOString(); delete db.deals[1].createdTime;
+  const got = Object.fromEntries((await post('requests')).list.map(x => [x.crmId, x.auto]));
+  assert.deepEqual(db.deals.map(d => got[d.id]), [false, false, true, true, true]);
+  const off = await setup(t, { BITRIX_AUTO_HOURS: '0' }); await seed(off.b, off.env, () => {});
+  assert.ok((await off.post('requests')).list.every(x => !x.auto));
+});
 test('запись в сделку: комментарий и товар с ценой из каталога', async t => {
   const { db, env, post, b } = await setup(t); await seed(b, env, () => {});
   await post('comment', { id: 9, text: 'КП' }); assert.deepEqual(db.comments, [{ ENTITY_ID: 9, ENTITY_TYPE: 'deal', COMMENT: 'КП' }]);

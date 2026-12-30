@@ -13,7 +13,7 @@ function fake() {
     'catalog.product.add': b => { const p = { available: 'Y', ...b.fields, id: next() }; for (const k in p) if (/^property/.test(k)) p[k] = { value: p[k], valueId: next() }; db.products.push(p); return { result: { element: p } }; },
     'catalog.price.add': b => { db.prices.push(b.fields); return { result: { price: b.fields } }; },
     'catalog.price.list': b => page('prices', db.prices.filter(p => b.filter['@productId'].includes(p.productId) && p.catalogGroupId === b.filter.catalogGroupId), b),
-    'crm.item.add': b => { const x = { ...b.fields, id: next() }; db.deals.push(x); return { result: { item: x } }; },
+    'crm.item.add': b => { const x = { createdTime: new Date().toISOString(), ...b.fields, id: next() }; db.deals.push(x); return { result: { item: x } }; },
     'crm.item.list': b => ({ result: { items: b.entityTypeId === 3 ? [{ id: 7, name: 'Марина' }] : [...db.deals].reverse() }, total: db.deals.length }),
     'imopenlines.crm.chat.get': b => ({ result: db.chats[b.CRM_ENTITY] ? [{ CHAT_ID: String(b.CRM_ENTITY), CONNECTOR_ID: 'telegrambot', CONNECTOR_TITLE: 'Telegram' }] : [] }),
     'imopenlines.session.history.get': b => { const l = db.chats[b.CHAT_ID]; return { result: { message: Object.fromEntries(l.map(x => [x.id, x])), usersMessage: { ['chat' + b.CHAT_ID]: l.map(x => String(x.id)).reverse() }, users: { 5: { connector: true }, 1: { connector: false } } } }; },
