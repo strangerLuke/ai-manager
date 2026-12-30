@@ -101,23 +101,30 @@ function createBitrix(env, fetchFn = fetch, pause = ms => new Promise(r => setTi
     return items.map(x => ({ crmId: Number(x.id), name: plain(x.name || names[x.contactId]) || 'Клиент', topic: plain(x.title) || `Заявка ${x.id}`, text: plain(x.comments), auto: Date.now() - Date.parse(x.createdTime) < hours * 3600e3 }));
   }
 
-  // Переписка из открытой линии, от старых сообщений к новым.
+  // Переписка из открытой линии, от старых сообщений к новым. active: диалог взят в работу, только туда Битрикс24 разрешает писать.
   async function chat(crmId) {
-    const chats = (await call('imopenlines.crm.chat.get', { CRM_ENTITY_TYPE: entity, CRM_ENTITY: crmId, ACTIVE_ONLY: 'Y' })).result || [];
-    if (!chats.length) return { chatId: null, channel: '', messages: [] };
+    const find = async only => (await call('imopenlines.crm.chat.get', { CRM_ENTITY_TYPE: entity, CRM_ENTITY: crmId, ACTIVE_ONLY: only })).result || [];
+    let chats = await find('Y'); const active = chats.length > 0;
+    if (!active) chats = await find('N'); // новый диалог ещё ждёт оператора в очереди
+    if (!chats.length) return { chatId: null, active, channel: '', messages: [] };
     const id = Number(chats[0].CHAT_ID), h = (await call('imopenlines.session.history.get', { CHAT_ID: id, LIMIT: 200 })).result || {};
     const order = [...(Object.values(h.usersMessage || {})[0] || Object.keys(h.message || {}).sort((a, b) => b - a))].reverse();
     const messages = order.map(k => h.message?.[k]).filter(m => m && String(m.senderid) !== '0' && plain(m.text))
-      .map(m => ({ id: Number(m.id), from: h.users?.[m.senderid]?.connector ? 'client' : 'shop', text: plain(m.text) }));
-    return { chatId: id, channel: chats[0].CONNECTOR_TITLE || 'Чат', messages };
+      .map(m => ({ id: Number(m.id), from: h.users?.[m.senderid]?.connector ? 'client' : 'shop', user: Number(m.senderid), at: Date.parse(m.date) || 0, text: plain(m.text) }));
+    return { chatId: id, active, channel: chats[0].CONNECTOR_TITLE || 'Чат', messages };
   }
-  async function say(crmId, text) {
+  // lastId: отправить, только если после этого сообщения в чате ничего не появилось.
+  async function say(crmId, text, lastId) {
     if (!canSend) return { sent: false, reason: 'отправка клиентам выключена в настройках' };
     const c = await chat(crmId); // чат берём из сделки, а не из запроса браузера
-    if (!c.chatId) return { sent: false, reason: 'у заявки нет открытого чата с клиентом' };
+    if (!c.chatId) return { sent: false, reason: 'у заявки нет чата с клиентом' };
+    if (lastId != null && c.messages.at(-1)?.id !== lastId) return { sent: false, changed: true, reason: 'в чате появилось новое сообщение' };
+    if (!c.active) await call('imopenlines.operator.answer', { CHAT_ID: c.chatId }); // забираем диалог из очереди
     const id = (await call('imopenlines.crm.message.add', { CRM_ENTITY_TYPE: entity, CRM_ENTITY: crmId, USER_ID: operator, CHAT_ID: c.chatId, MESSAGE: text })).result;
     return { sent: true, id: Number(id) || 0 };
   }
+  // Кто ведёт диалог: номер сотрудника или 0.
+  const owner = async chatId => Number((await call('imopenlines.dialog.get', { CHAT_ID: chatId })).result?.owner) || 0;
   const comment = async (crmId, text) => ({ id: (await call('crm.timeline.comment.add', { fields: { ENTITY_ID: crmId, ENTITY_TYPE: entity, COMMENT: text } })).result });
   // Добавляет выбранный товар к заявке. Уже записанные товары не трогаем, цену берём из каталога, а не из браузера.
   async function choose(crmId, productId) {
@@ -126,6 +133,6 @@ function createBitrix(env, fetchFn = fetch, pause = ms => new Promise(r => setTi
     await call('crm.item.productrow.add', { fields: { ownerId: crmId, ownerType: kind.letter, productId, price: m.price, quantity: 1 } });
     return { price: m.price };
   }
-  return { host: u.hostname, entity, canSend, call, list, catalog, requests, chat, say, comment, choose };
+  return { host: u.hostname, entity, canSend, operator, call, list, catalog, requests, chat, say, owner, comment, choose };
 }
 module.exports = { createBitrix, toModel, plain, nums };

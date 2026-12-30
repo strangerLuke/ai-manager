@@ -44,9 +44,7 @@ async function withAI(r, label, run, fallback) {
 const tell = (r, t) => { if (r === cur()) say(t); };
 const crmError = e => say(e.message || 'Битрикс24 не отвечает.');
 const addLog = (r, t) => r.log.push({ at: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), t });
-// Имя клиента в YandexGPT не передаём: подставляем его в готовый текст.
-const TOKEN = 'ИМЯ_КЛИЕНТА', unalias = (t, r) => typeof t === 'string' ? t.replaceAll(TOKEN, r.name) : t;
-const profileText = r => Object.entries(E.val(r.f)).map(([k, v]) => `${F[k].label}: ${F[k].options ? F[k].options[v] : E.dec(v) + ' ' + F[k].unit}`).join('\n');
+const profileText = r => Flow.profileText(r.f);
 async function comment(r, title, text) {
   if (!r.crmId) return true;
   try { await svc.crm('comment', { id: r.crmId, text: `${title}\n\n${text}` }); addLog(r, `Комментарий: ${title.toLowerCase()}`); return true; } catch (e) { crmError(e); return false; }
@@ -103,8 +101,7 @@ async function poll() {
 async function parse(r) {
   const text = clientText(r);
   const got = await withAI(r, 'читает письмо', async sample => {
-    const x = E.verifyFields(await sample.json(Prompts.extractPrompt(text), { cache: false }), text);
-    return { ...x, how: `Разобрал YandexGPT, цитаты сверены с письмом` };
+    return { ...await Flow.read(sample, text), how: 'Разобрал YandexGPT, цитаты сверены с письмом' };
   }, () => ({ fields: E.parseByRules(text), dropped: [], how: svc.sample ? 'YandexGPT не ответил, данные нашли правила' : 'Данные найдены в сообщениях клиента' }));
   const manual = Object.fromEntries(Object.entries(r.f || {}).filter(([, x]) => x.src === 'manager'));
   Object.assign(r, { f: { ...got.fields, ...manual }, dropped: got.dropped, how: got.how, offer: null, picked: null, draft: null, note: '', done: '', chosen: '' });
@@ -122,14 +119,12 @@ function makeDraft(r) {
 }
 // Помощник сам отправляет вопросы клиенту. Менеджер подключается, если ответа по сути нет после MAX_ASKS сообщений.
 async function ask(r) {
-  const v = view(r), round = r.asks, keys = E.askKeys(v.miss, round), tpl = E.clarifyTemplate(r.name, v.miss, round);
+  const v = view(r), q = { name: r.name, msgs: r.msgs, p: v.p, miss: v.miss, round: r.asks };
   const text = await withAI(r, 'пишет клиенту', async sample => {
-    const dialog = r.msgs.map(m => `${m.from === 'client' ? 'Клиент' : 'Магазин'}: ${m.text}`).join('\n\n');
-    const x = await sample(Prompts.clarifyPrompt(TOKEN, dialog, keys.map(k => F[k].ask), round), { cache: false });
-    const text = unalias(x.text, r), bad = x.truncated ? 'текст оборван' : /ИМЯ_/i.test(text) ? 'ошибка в имени' : E.guardQuestions(text, v.p, keys.length);
-    if (bad) tell(r, `Сообщение YandexGPT не прошло проверку (${bad}). Взят шаблон.`);
-    return bad ? tpl : text.trim();
-  }, () => tpl);
+    const x = await Flow.ask(sample, q);
+    if (x.bad) tell(r, `Сообщение YandexGPT не прошло проверку (${x.bad}). Взят шаблон.`);
+    return x.text;
+  }, () => Flow.questions(q.name, q.miss, q.round));
   if (!alive(r)) return;
   r.asks++;
   r.note = await deliver(r, text);
@@ -153,16 +148,7 @@ async function answer(r, text) {
 }
 async function makeOffer(r) {
   const { p, picks } = view(r), rev = r.rev; if (!picks?.length) return;
-  const tpl = E.proposalTemplate(r.name, p, picks);
-  const offer = await withAI(r, 'готовит предложение', async sample => {
-    const facts = { client: Object.fromEntries(Object.entries(p).map(([k, x]) => [F[k].label, F[k].options ? F[k].options[x] : x])), models: picks.map(c => ({ id: c.m.id, name: c.m.name, type: TYPE[c.m.type], note: c.m.note, seat_cm: c.seat, total_width_cm: c.width, max_user_weight_kg: c.m.load, chair_weight_kg: c.m.weight, folds: c.m.fold, tyres: c.m.tyres, ...(c.m.range ? { range_km: c.m.range } : {}) })) };
-    const x = await sample.json(Prompts.proposalPrompt(TOKEN, clientText(r), facts), { cache: false }) || {};
-    const o = { why: {}, notes: [], by: 'ai' }, take = (t, allow, def, where) => { t = unalias(t, r); const bad = /ИМЯ_/i.test(t) ? 'ошибка в имени' : E.guardText(t, allow); if (bad) o.notes.push(`${where}: ${bad}`); return bad ? def : t.trim(); };
-    const every = [picks.length, ...picks.flatMap(c => E.allowedNumbers(p, c))];
-    o.intro = take(x.intro, every, tpl.intro, 'вступление'); o.closing = take(x.closing, every, tpl.closing, 'концовка');
-    for (const c of picks) o.why[c.m.id] = take(x.why?.[c.m.id], E.allowedNumbers(p, c), tpl.why[c.m.id], c.m.name);
-    return o;
-  }, () => ({ ...tpl, notes: [], by: 'rules' }));
+  const offer = await withAI(r, 'готовит предложение', sample => Flow.offer(sample, { name: r.name, text: clientText(r), p, picks }), () => Flow.plainOffer(r.name, p, picks));
   if (rev !== r.rev) { render(r); return makeOffer(r); } // менеджер успел изменить данные: собираем заново
   r.offer = offer; r.no = r.no || offerNo(r); r.done = ''; render(r);
 }
@@ -188,14 +174,8 @@ function offerNo(r) { const d = new Date(), z = n => String(n).padStart(2, '0');
 /* ---------- Предложение: текст и файл ---------- */
 const extras = p => svc.live ? [] : ACCESSORIES.filter(a => a.when(p)); // аксессуары пока только в условном каталоге
 const extrasOf = (r, p) => extras(p).filter(a => r.extras.includes(a.id));
-const spec = c => `${TYPE[c.m.type]}, сиденье ${c.seat} см, общая ширина ${c.width} см, до ${c.m.load} кг, вес коляски ${E.dec(c.m.weight)} кг${c.m.range ? `, запас хода ${c.m.range} км` : ''}`;
-const term = c => c.m.days == null ? 'Срок уточнит менеджер' : c.m.days ? `Под заказ, ${c.m.days} дн.` : 'В наличии';
-const certNote = p => p.cert === 'yes' ? 'Сертификат СФР: проверим, соответствует ли модель вашей ИПРА, и какую сумму он покроет. Если цена выше номинала, разницу можно доплатить.' : '';
-function offerText(r) {
-  const { p, picks } = view(r), o = r.offer, ex = extrasOf(r, p);
-  return [o.intro, ...picks.map((c, i) => `${i + 1}. ${c.m.name}: ${E.money(c.m.price)}\n${o.why[c.m.id]}\n${spec(c)}. ${term(c)}.`),
-    ex.length ? 'Дополнительно:\n' + ex.map(a => `– ${a.name}: ${E.money(a.price)}`).join('\n') : '', certNote(p), o.closing].filter(Boolean).join('\n\n');
-}
+const { spec, term, certNote } = Flow;
+function offerText(r) { const { p, picks } = view(r); return Flow.offerText(r.offer, p, picks, extrasOf(r, p)); }
 function sheet(r, edit) {
   const { p, picks } = view(r), o = r.offer, ex = extrasOf(r, p), ed = k => edit ? ` contenteditable="true" role="textbox" aria-label="Текст, можно изменить" data-edit="${k}"` : '';
   return `<article class="sheet"><header><div><b>Коммерческое предложение</b>№ ${esc(r.no)} для клиента: ${esc(r.name)}</div><div>${esc(svc.status.shop || 'Магазин ТСР')}<br>${new Date().toLocaleDateString('ru-RU')}</div></header>

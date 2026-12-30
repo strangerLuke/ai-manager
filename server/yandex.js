@@ -8,13 +8,14 @@ const redact = s => String(s)
   .replace(/(?<!\d)(?:\+7|8|7)[\s\-(]*\d{3}[\s\-)]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, '[телефон]');
 
 function createYandex(env, fetchFn = fetch) {
-  const key = env.YANDEX_API_KEY, folder = env.YANDEX_FOLDER_ID, model = env.YANDEX_MODEL || MODEL;
-  if (!key || !folder) return null;
+  // На сервере в Yandex Cloud ключ не нужен: функция получает временный токен сервисного аккаунта.
+  const key = env.YANDEX_API_KEY, iam = env.YANDEX_IAM_TOKEN, folder = env.YANDEX_FOLDER_ID, model = env.YANDEX_MODEL || MODEL;
+  if (!(key || iam) || !folder) return null;
   const url = (env.YANDEX_BASE_URL || 'https://ai.api.cloud.yandex.net/v1') + '/chat/completions';
   async function call(prompt, json) {
     const res = await fetchFn(url, {
-      method: 'POST', signal: AbortSignal.timeout(45000),
-      headers: { 'Content-Type': 'application/json', Authorization: `Api-Key ${key}`, 'OpenAI-Project': folder, 'x-data-logging-enabled': 'false' },
+      method: 'POST', signal: AbortSignal.timeout(Number(env.YANDEX_TIMEOUT_MS) || 45000),
+      headers: { 'Content-Type': 'application/json', Authorization: iam ? `Bearer ${iam}` : `Api-Key ${key}`, 'OpenAI-Project': folder, 'x-data-logging-enabled': 'false' },
       body: JSON.stringify({ model: `gpt://${folder}/${model}`, temperature: json ? 0 : 0.3, max_tokens: 2000, messages: [{ role: 'user', content: redact(prompt) }], ...(json ? { response_format: { type: 'json_object' } } : {}) })
     });
     return res;

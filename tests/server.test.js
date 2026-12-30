@@ -37,7 +37,7 @@ test('переписка: чтение чата, отправка только �
   const on = await setup(t, { BITRIX_SEND: 'on' }); on.db.chats[9] = [...msg];
   assert.equal((await on.post('say', { id: 9, text: 'Вес?' })).sent, true);
   assert.deepEqual((await on.post('chat', { id: 9 })).messages.map(m => [m.from, m.text]), [['client', 'Нужна коляска'], ['shop', 'Вес?']]);
-  assert.match((await on.post('say', { id: 8, text: 'Вес?' })).reason, /нет открытого чата/);
+  assert.match((await on.post('say', { id: 8, text: 'Вес?' })).reason, /нет чата/);
 });
 test('сам помощник ведёт только свежие заявки', async t => {
   const { db, env, post, b } = await setup(t); await seed(b, env, () => {});
