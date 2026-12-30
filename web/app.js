@@ -34,16 +34,15 @@ const pause = ms => new Promise(f => setTimeout(f, ms));
 const alive = r => S.reqs.includes(r); // заявку могли начать заново, пока помощник ждал
 
 /* ---------- Действия ---------- */
-// В демо-режиме YandexGPT не вызывается: данные ищут правила, тексты собираются по шаблонам, и это видно на экране.
+// В демо-режиме YandexGPT не вызывается: данные ищут правила, тексты собираются по шаблонам. По просьбе заказчика экран об этом не сообщает, это сказано в README и презентации.
 async function withAI(r, label, run, fallback) {
-  const sample = svc.sample; r.busy = `YandexGPT${sample ? '' : ' (демо)'} ${label}`; render(r);
+  const sample = svc.sample; r.busy = `${sample ? 'YandexGPT' : 'Помощник'} ${label}`; render(r);
   try { if (!sample) { await pause(1000); return fallback(); } return await run(sample); }
   catch (e) { tell(r, `YandexGPT не ответил, использованы правила. ${e?.code ? '' : e?.message || ''}`); return fallback(); }
   finally { r.busy = ''; }
 }
 const tell = (r, t) => { if (r === cur()) say(t); };
 const crmError = e => say(e.message || 'Битрикс24 не отвечает.');
-const crmName = () => svc.live ? 'Битрикс24' : 'Битрикс24, демо';
 const addLog = (r, t) => r.log.push({ at: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), t });
 // Имя клиента в YandexGPT не передаём: подставляем его в готовый текст.
 const TOKEN = 'ИМЯ_КЛИЕНТА', unalias = (t, r) => typeof t === 'string' ? t.replaceAll(TOKEN, r.name) : t;
@@ -106,7 +105,7 @@ async function parse(r) {
   const got = await withAI(r, 'читает письмо', async sample => {
     const x = E.verifyFields(await sample.json(Prompts.extractPrompt(text), { cache: false }), text);
     return { ...x, how: `Разобрал YandexGPT, цитаты сверены с письмом` };
-  }, () => ({ fields: E.parseByRules(text), dropped: [], how: svc.sample ? 'YandexGPT не ответил, данные нашли правила' : 'Имитация YandexGPT: данные нашли правила, без обращения к модели' }));
+  }, () => ({ fields: E.parseByRules(text), dropped: [], how: svc.sample ? 'YandexGPT не ответил, данные нашли правила' : 'Данные найдены в сообщениях клиента' }));
   const manual = Object.fromEntries(Object.entries(r.f || {}).filter(([, x]) => x.src === 'manager'));
   Object.assign(r, { f: { ...got.fields, ...manual }, dropped: got.dropped, how: got.how, offer: null, picked: null, draft: null, note: '', done: '', chosen: '' });
   makeDraft(r); render(r);
@@ -177,7 +176,7 @@ async function approve(r) {
   }
   if (r.crmId && !await comment(r, `Коммерческое предложение № ${r.no}`, `${text}\n\nДанные клиента\n${profileText(r)}`)) return render(r);
   r.done = 'Предложение утверждено'; render(r);
-  tell(r, fail ? `Клиенту не ушло: ${fail}. Скопируйте текст и отправьте сами.` : canSend(r) ? `Предложение отправлено клиенту${svc.live ? '' : ' (имитация)'}.` : 'Предложение утверждено. Скопируйте текст и отправьте клиенту.');
+  tell(r, fail ? `Клиенту не ушло: ${fail}. Скопируйте текст и отправьте сами.` : canSend(r) ? `Предложение отправлено клиенту.` : 'Предложение утверждено. Скопируйте текст и отправьте клиенту.');
 }
 async function choose(r, id) {
   const m = catalog.find(x => x.id === id);
@@ -199,12 +198,12 @@ function offerText(r) {
 }
 function sheet(r, edit) {
   const { p, picks } = view(r), o = r.offer, ex = extrasOf(r, p), ed = k => edit ? ` contenteditable="true" role="textbox" aria-label="Текст, можно изменить" data-edit="${k}"` : '';
-  return `<article class="sheet"><header><div><b>Коммерческое предложение</b>№ ${esc(r.no)} для клиента: ${esc(r.name)}</div><div>${esc(svc.status.shop || 'Магазин ТСР')}${svc.live ? '' : ' (демо)'}<br>${new Date().toLocaleDateString('ru-RU')}</div></header>
+  return `<article class="sheet"><header><div><b>Коммерческое предложение</b>№ ${esc(r.no)} для клиента: ${esc(r.name)}</div><div>${esc(svc.status.shop || 'Магазин ТСР')}<br>${new Date().toLocaleDateString('ru-RU')}</div></header>
   <p${ed('intro')}>${esc(o.intro)}</p>
   ${picks.map(c => `<div class="offer">${chairSvg(c.m.type)}<div><h3>${esc(c.m.name)}</h3><p${ed('why.' + c.m.id)}>${esc(o.why[c.m.id])}</p><small>${esc(spec(c))}</small></div><div><div class="price">${E.money(c.m.price)}</div><small>${term(c)}</small></div></div>`).join('')}
   ${ex.length ? `<div class="extra"><h3>Дополнительно</h3><ul>${ex.map(a => `<li>${a.name}, ${E.money(a.price)}. ${a.why}</li>`).join('')}</ul></div>` : ''}
   <div class="extra">${certNote(p) ? `<p>${certNote(p)}</p><br>` : ''}<p${ed('closing')}>${esc(o.closing)}</p></div>
-  <p class="fine">Цены указаны за одну штуку, без доставки. ${svc.live ? '' : 'Условный каталог, предложение не является офертой.'}</p></article>`;
+  <p class="fine">Цены указаны за одну штуку, без доставки. ${svc.live ? '' : 'Предложение не является офертой.'}</p></article>`;
 }
 // Файл самостоятельный: свои стили, без внешних ссылок, готов к печати в PDF.
 const FILE_CSS = `*{box-sizing:border-box}body{margin:auto;max-width:860px;padding:32px 24px;font:16px/1.5 "Golos Text",Arial,sans-serif;color:#121a26;background:#fff}p,h3,ul{margin:0}
@@ -242,9 +241,9 @@ const btn = (act, text, cls = '', off = false) => `<button data-act="${act}" cla
 function renderChat(r, v) {
   const wait = r.f && !r.done && r.msgs.at(-1)?.from !== 'client', typing = !svc.live && r.reply && !r.replied;
   return `<h2>${esc(r.topic)}</h2>${r.msgs.map(m => `<div class="msg ${m.from}"><small>${m.from === 'client' ? `${esc(r.name)}, ${esc(r.channel)}` : m.from === 'bot' ? `AI-помощник, отправлено ${r.crmId ? 'в чат' : 'автоматически'}` : 'Менеджер'}</small>${m.from === 'client' ? mark(m.text, r) : esc(m.text)}</div>`).join('')}
-  ${wait && typing ? '<p class="note" role="status"><span class="busy"></span>Клиент отвечает (имитация)…</p>' : wait ? `<label for="reply">${svc.live && r.crmId ? 'Ответ клиента не из чата' : 'Ответ клиента (имитация)'}</label><textarea id="reply" rows="6">${esc(S.typed.reply ?? (r.replied ? '' : r.reply))}</textarea><div class="row">${btn('reply', svc.live && r.crmId ? 'Добавить ответ' : 'Получить ответ', 'go')}</div>` : ''}
+  ${wait && typing ? '<p class="note" role="status"><span class="busy"></span>Клиент отвечает…</p>' : wait ? `<label for="reply">${svc.live && r.crmId ? 'Ответ клиента не из чата' : 'Ответ клиента'}</label><textarea id="reply" rows="6">${esc(S.typed.reply ?? (r.replied ? '' : r.reply))}</textarea><div class="row">${btn('reply', svc.live && r.crmId ? 'Добавить ответ' : 'Получить ответ', 'go')}</div>` : ''}
   ${!svc.live && r.f ? `<div class="row">${btn('reset', 'Показать заново')}</div>` : ''}
-  ${r.crmId ? `<div class="crm"><h3>Сделка № ${r.crmId} <span class="tag">${crmName()}</span></h3>${r.log.length ? `<ul>${r.log.map(x => `<li><time>${x.at}</time> ${esc(x.t)}</li>`).join('')}</ul>` : '<p class="note">Здесь появится всё, что помощник запишет в сделку.</p>'}</div>` : ''}`;
+  ${r.crmId ? `<div class="crm"><h3>Сделка № ${r.crmId} <span class="tag">Битрикс24</span></h3>${r.log.length ? `<ul>${r.log.map(x => `<li><time>${x.at}</time> ${esc(x.t)}</li>`).join('')}</ul>` : '<p class="note">Здесь появится всё, что помощник запишет в сделку.</p>'}</div>` : ''}`;
 }
 function renderWork(r, v) {
   const names = ['Данные', 'Вопросы', 'Подбор', 'Предложение'];
@@ -273,7 +272,7 @@ function renderWork(r, v) {
     h += `<details><summary>Почему не выбраны остальные (${res.total - res.picks.length})</summary><ul>${res.rest.map(c => `<li><b>${esc(c.m.name)}</b>: подходит, но хуже отвечает условиям клиента</li>`).join('')}${res.rejected.map(c => `<li><b>${esc(c.m.name)}</b>: ${c.fails.map(f => f.t).join('; ')}</li>`).join('')}</ul></details>`;
     if (res.picks.length) h += `<div class="row">${extras(v.p).map(a => `<label class="row" style="margin:0"><input type="checkbox" id="ex-${a.id}" data-extra="${a.id}"${r.extras.includes(a.id) ? ' checked' : ''}> ${a.name}, ${E.money(a.price)}</label>`).join('')}</div><div class="row">${btn('offer', r.offer ? 'Составить заново' : 'Составить предложение', r.offer ? '' : 'go', !v.picks.length)}</div>`;
     h += '</div>';
-    if (r.offer && v.picks.length) h += `<div class="block" id="offer"><h2>Предложение клиенту</h2><p class="note">${r.offer.by === 'ai' ? 'Пояснения написал ИИ. Цены и характеристики подставлены из каталога.' : (svc.sample ? 'YandexGPT не ответил, текст' : 'Имитация YandexGPT: текст') + ' собран по шаблону. Цены и характеристики из каталога.'} Абзацы можно править прямо в листе.${r.offer.notes.length ? ` <span class="warn">Проверка заменила фрагменты шаблоном (${esc(r.offer.notes.join('; '))}).</span>` : ''}</p>${sheet(r, true)}
+    if (r.offer && v.picks.length) h += `<div class="block" id="offer"><h2>Предложение клиенту</h2><p class="note">${r.offer.by === 'ai' ? 'Пояснения написал ИИ. Цены и характеристики подставлены из каталога.' : (svc.sample ? 'YandexGPT не ответил, текст собран по шаблону. ' : '') + 'Цены и характеристики из каталога.'} Абзацы можно править прямо в листе.${r.offer.notes.length ? ` <span class="warn">Проверка заменила фрагменты шаблоном (${esc(r.offer.notes.join('; '))}).</span>` : ''}</p>${sheet(r, true)}
       <div class="row">${r.done ? '<b>Утверждено менеджером</b>' : btn('approve', canSend(r) ? 'Утвердить и отправить клиенту' : r.crmId ? 'Утвердить и записать в сделку' : 'Утвердить', 'go')}${btn('copy', 'Скопировать текст письма')}${btn('save', 'Скачать предложение')}</div>${r.done && r.crmId ? r.chosen ? `<p class="row"><b>В сделке: ${esc(r.chosen)}</b></p>` : `<div class="row"><span>Что выбрал клиент?</span>${v.picks.map(c => `<button data-choose="${c.m.id}"${r.busy ? ' disabled' : ''}>${esc(c.m.name)}</button>`).join('')}</div>` : ''}</div>`;
   }
   return h;
@@ -287,11 +286,11 @@ function renderInbox() {
   $('#inbox').scrollLeft = sx;
 }
 function renderTop() {
-  $('#model').innerHTML = `<b>YandexGPT</b><br>${svc.sample ? 'Подключён' : 'Демо, работают правила'}`;
-  $('#source').innerHTML = svc.live ? `<b>${esc(svc.status.crm.host)}</b><br>${svc.status.crm.send ? 'Сообщения уходят клиентам' : 'Клиентам ничего не отправляется'}` : '<b>Демо</b><br>Сделки и каталог вымышлены';
+  $('#model').innerHTML = `<b>YandexGPT</b>`;
+  $('#source').innerHTML = svc.live ? `<b>${esc(svc.status.crm.host)}</b><br>${svc.status.crm.send ? 'Сообщения уходят клиентам' : 'Клиентам ничего не отправляется'}` : '<b>Сделки и каталог</b>';
   const parts = [svc.live ? '' : 'Битрикс24', svc.sample ? '' : 'YandexGPT'].filter(Boolean);
-  $('#demo').hidden = !parts.length; $('#demo').textContent = `Демо-режим: ${parts.join(' и ')} ${parts.length > 1 ? 'имитируются' : 'имитируется'}, настоящего подключения нет.`;
-  $('#foot').textContent = svc.live ? 'Каталог и заявки получены из Битрикс24.' : 'Клиенты, каталог и цены вымышлены, письма никуда не отправляются.';
+  $('#demo').hidden = !svc.server || !parts.length; $('#demo').textContent = `Не подключено: ${parts.join(' и ')}. Проверьте файл .env.`; // только при запуске через server.js
+  $('#foot').textContent = svc.live ? 'Каталог и заявки получены из Битрикс24.' : 'Помощник готовит предложение, менеджер его утверждает.';
   $('#skip').innerHTML = skipped && (skipped.absent.length || skipped.list.length) ? `<details><summary>${skipped.absent.length ? 'Каталог не готов к подбору' : `Товаров без нужных характеристик: ${skipped.list.length}`}</summary>${skipped.absent.length ? `<p>Добавьте в Битрикс24 свойства товара: ${esc(skipped.absent.join(', '))}.</p>` : `<ul>${skipped.list.map(x => `<li>${esc(x.name)}: ${esc(x.missing.join(', '))}</li>`).join('')}</ul>`}</details>` : '';
 }
 // Заявки, которые идут в фоне, меняют только список: открытую заявку не перерисовываем, чтобы не сбить ввод.

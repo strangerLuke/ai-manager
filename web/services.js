@@ -20,12 +20,12 @@
       const res = await fetch('api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const x = await res.json(); if (!res.ok) throw new Error(x.error || 'Ошибка сервера'); return x;
     };
-    let st = demo.status();
-    if (allowServer && /^http/.test(location.protocol)) try { st = await post('status'); } catch { /* сервера нет: остаётся демо */ }
+    let st = demo.status(), server = false;
+    if (allowServer && /^http/.test(location.protocol)) try { st = await post('status'); server = true; } catch { /* сервера нет: остаётся демо */ }
     const crm = st.crm ? post : async (name, body) => demo[name](body || {});
     let sample = null;
     if (st.ai) { sample = prompt => post('ai', { prompt }); sample.json = async prompt => { const { text } = await post('ai', { prompt, json: true }); return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); }; }
-    return { status: st, crm, live: !!st.crm, sample };
+    return { status: st, server, crm, live: !!st.crm, sample };
   }
   if (typeof module !== 'undefined') module.exports = { demoCrm }; else root.Services = { connect };
 })(this);
