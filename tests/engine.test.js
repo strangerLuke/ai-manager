@@ -61,3 +61,11 @@ test('бюджет, вес коляски и опасные формулиров
   assert.equal(E.val(E.parseByRules('не дороже 60 000 руб')).budget, 60000);
   assert.equal(E.val(E.parseByRules('Нужна коляска для прогулок')).usage, undefined);
 });
+test('вопросы ИИ уходят клиенту только после проверки', () => {
+  assert.equal(E.guardQuestions('Здравствуйте!\n1. Вес?\n2. Ширина?', {}, 2), '');
+  assert.match(E.guardQuestions('1. Вес?', {}, 2), /не все/);
+  assert.ok(E.guardQuestions('1. Вес? 2. Ширина? Сделаем скидку', {}, 2));
+  assert.match(E.guardQuestions('1. Вес? 2. Ширина? Привезём за 14 дней', {}, 2), /число 14/);
+  const miss = { must: ['hip'], nice: ['cert'] };
+  assert.deepEqual([E.askKeys(miss, 0), E.askKeys(miss, 1)], [['hip', 'cert'], ['hip']]);
+});

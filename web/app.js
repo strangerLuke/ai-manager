@@ -23,7 +23,7 @@ function status(r) {
   if (r.done) return r.done;
   if (!r.f) return 'Новая';
   if (v.special) return 'Нужен специалист';
-  if (v.miss.must.length) return r.msgs.at(-1).from === 'shop' ? 'Ждём ответ клиента' : 'Не хватает данных';
+  if (v.miss.must.length) return r.draft != null ? 'Нужен менеджер' : waiting(r) || r.msgs.at(-1).from === 'shop' ? 'Ждём ответ клиента' : 'Не хватает данных';
   return !v.res.picks.length ? 'Нет подходящих' : r.offer ? 'Предложение готово' : 'Модели подобраны';
 }
 
@@ -46,20 +46,32 @@ async function parse(r) {
     return { ...x, how: 'Разобрал Claude, цитаты сверены с письмом' };
   }, () => ({ fields: E.parseByRules(text), dropped: [], how: 'Разобрано по правилам, без ИИ' }));
   Object.assign(r, { f: { ...got.fields, ...manual }, dropped: got.dropped, how: got.how, offer: null, picked: null, draft: null, done: '' });
-  await makeDraft(r); render(); toNarrow('#work');
+  await makeDraft(r); render();
+  const v = view(r);
+  if (!v.special && v.miss.must.length && r.draft == null) return ask(r);
+  toNarrow('#work');
 }
 // На узком экране колонки идут друг под другом: показываем ту, где следующий шаг.
 const toNarrow = sel => { if (innerWidth <= 860) $(sel)?.scrollIntoView({ block: 'start' }); };
+const asked = r => r.msgs.filter(m => m.from === 'bot').length;
+const waiting = r => r.msgs.at(-1)?.from === 'bot';
 async function makeDraft(r) {
   const v = view(r);
   if (v.special) r.draft = E.specialistText(r.name);
-  else if (v.miss.must.length) {
-    const keys = [...v.miss.must, ...v.miss.nice].slice(0, 6), tpl = E.clarifyTemplate(r.name, v.miss);
-    r.draft = await withAI('Claude пишет вопросы', async () => {
-      const { text, truncated } = await sample(Prompts.clarifyPrompt(r.name, clientText(r), keys.map(k => F[k].ask)), { cache: false });
-      return text.trim() && !truncated ? text.trim() : tpl;
-    }, () => tpl);
-  } else r.draft = v.res.picks.length ? null : E.noMatchText(r.name, v.res);
+  else if (!v.miss.must.length) r.draft = v.res.picks.length ? null : E.noMatchText(r.name, v.res);
+  else r.draft = asked(r) >= E.MAX_ASKS ? E.clarifyTemplate(r.name, v.miss, 1) : null;
+}
+// Помощник сам отправляет вопросы клиенту. Менеджер подключается, если ответа по сути нет после MAX_ASKS сообщений.
+async function ask(r) {
+  const v = view(r), round = asked(r), keys = E.askKeys(v.miss, round), tpl = E.clarifyTemplate(r.name, v.miss, round);
+  const text = await withAI('Claude пишет клиенту', async () => {
+    const dialog = r.msgs.map(m => `${m.from === 'client' ? 'Клиент' : 'Магазин'}: ${m.text}`).join('\n\n');
+    const x = await sample(Prompts.clarifyPrompt(r.name, dialog, keys.map(k => F[k].ask), round), { cache: false });
+    const bad = x.truncated ? 'текст оборван' : E.guardQuestions(x.text, v.p, keys.length);
+    if (bad) say(`Сообщение Claude не прошло проверку (${bad}). Клиенту отправлен шаблон.`);
+    return bad ? tpl : x.text.trim();
+  }, () => tpl);
+  r.msgs.push({ from: 'bot', text }); render(); toNarrow('#reply');
 }
 function send(r) {
   const v = view(r);
@@ -108,7 +120,7 @@ function sheet(r, edit) {
 }
 // Файл самостоятельный: свои стили, без внешних ссылок, готов к печати в PDF.
 const FILE_CSS = `*{box-sizing:border-box}body{margin:auto;max-width:860px;padding:32px 24px;font:16px/1.5 "Golos Text",Arial,sans-serif;color:#121a26;background:#fff}p,h3,ul{margin:0}
-.sheet{border-top:10px solid #ffd21f;padding-top:24px}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;margin-bottom:18px;font-size:14px}header b{display:block;font-size:24px}
+.sheet{border-top:4px solid #0b4da2;padding-top:24px}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;margin-bottom:18px;font-size:14px}header b{display:block;font-size:24px}
 .offer{display:grid;grid-template-columns:120px 1fr auto;gap:18px;padding:16px 0;border-top:1px solid #cfd6e0;break-inside:avoid}.offer svg{width:120px;height:96px;color:#0b4da2}.price{font-size:22px;font-weight:700;white-space:nowrap}small{display:block;color:#4c586a;font-size:14px;margin-top:4px}
 .offer:first-of-type{margin-top:18px}.extra{border-top:1px solid #cfd6e0;padding:14px 0}.extra ul{padding-left:20px}.fine{font-size:13px;color:#4c586a;margin-top:14px}
 @media(max-width:520px){.offer{grid-template-columns:1fr}}@media print{body{padding:0}}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}`;
@@ -143,8 +155,8 @@ function renderChat(r, v) {
   if (r.id === 'own' && !r.text) return `<h2>Своя заявка</h2><p class="note">Вставьте письмо клиента или придумайте его. Не вводите настоящие имена и контакты.</p>
     <label for="own-name">Имя клиента</label><input id="own-name" value="${esc(S.typed['own-name'] || 'Клиент')}"><br><br>
     <label for="own-text">Текст заявки</label><textarea id="own-text" rows="8" placeholder="Нужна коляска для папы, вес 90 кг…">${esc(S.typed['own-text'])}</textarea><div class="row">${btn('own', 'Разобрать заявку', 'go')}</div>`;
-  const wait = r.f && !r.done && r.msgs.at(-1).from === 'shop';
-  return `<h2>${esc(r.topic)}</h2>${r.msgs.map(m => `<div class="msg ${m.from}"><small>${m.from === 'client' ? `${esc(r.name)}, ${esc(r.channel)}` : 'Менеджер'}</small>${m.from === 'client' ? mark(m.text, r) : esc(m.text)}</div>`).join('')}
+  const wait = r.f && !r.done && r.msgs.at(-1).from !== 'client';
+  return `<h2>${esc(r.topic)}</h2>${r.msgs.map(m => `<div class="msg ${m.from}"><small>${m.from === 'client' ? `${esc(r.name)}, ${esc(r.channel)}` : m.from === 'bot' ? 'AI-помощник, отправлено автоматически' : 'Менеджер'}</small>${m.from === 'client' ? mark(m.text, r) : esc(m.text)}</div>`).join('')}
   ${wait ? `<label for="reply">Ответ клиента (для показа)</label><textarea id="reply" rows="6">${esc(S.typed.reply ?? (r.replied ? '' : r.reply))}</textarea><div class="row">${btn('reply', 'Получить ответ', 'go')}</div>` : ''}
   ${r.f || r.msgs.length > 1 ? `<div class="row">${btn('reset', 'Начать заявку заново')}</div>` : ''}`;
 }
@@ -154,13 +166,18 @@ function renderWork(r, v) {
   const doneTo = v.step === 0 ? 0 : v.step === 1 ? 1 : v.step === 2 ? 2 : r.done ? 4 : 3;
   let h = `<ol class="steps">${names.map((n, i) => `<li class="${i < doneTo ? 'done' : i === doneTo ? 'now' : ''}"${i === doneTo ? ' aria-current="step"' : ''}>${n}</li>`).join('')}</ol>`;
   const wait = busy ? `<p class="row" role="status"><span><span class="busy"></span>${busy}…</span></p>` : '';
-  if (!r.f) return h + `<div class="block"><h2>Новая заявка</h2><p class="note">Помощник найдёт в письме вес, мерки, условия и бюджет, покажет, чего не хватает, и подготовит следующий шаг.</p>${btn('parse', 'Разобрать заявку', 'go')}${wait}</div>`;
+  if (!r.f) return h + `<div class="block"><h2>Новая заявка</h2><p class="note">Помощник найдёт в письме вес, мерки, условия и бюджет, сам спросит клиента о недостающем и подберёт модели.</p>${btn('parse', 'Разобрать заявку', 'go')}${wait}</div>`;
 
   h += `<div class="block"><h2>Что известно о клиенте</h2><p class="note">${esc(r.how)}. Под каждым полем фраза из письма, любое значение можно исправить.${r.dropped.length ? ` <span class="warn">Не подтверждено цитатой и отброшено: ${esc(r.dropped.join(', '))}.</span>` : ''}</p>
     <div class="fields">${Object.keys(F).filter(k => !['age', 'active', 'posture'].includes(k) || r.f[k]).map(k => field(k, r, v)).join('')}</div>${wait}</div>`;
 
   if (v.special) h += `<div class="block"><h2>Передать специалисту</h2><div class="alert"><b>Помощник не подбирает модель сам.</b><ul>${v.special.map(t => `<li>${t}</li>`).join('')}</ul></div>${draftBox(r, 'Отправить клиенту и передать заявку')}</div>`;
-  else if (v.miss.must.length) h += `<div class="block"><h2>Вопросы клиенту</h2><p class="note">Без этих данных подбор остановлен: ${v.miss.must.map(k => F[k].label.toLowerCase()).join(', ')}.</p>${draftBox(r, 'Отправить вопросы')}</div>`;
+  else if (v.miss.must.length) {
+    const left = v.miss.must.map(k => F[k].label.toLowerCase()).join(', ');
+    h += '<div class="block">' + (r.draft != null ? `<h2>Нужна помощь менеджера</h2><p class="note">Помощник спросил ${E.MAX_ASKS} раза, но ответа всё ещё нет: ${left}. Напишите или позвоните клиенту сами.</p>${draftBox(r, 'Отправить от менеджера')}`
+      : waiting(r) || busy || r.msgs.at(-1).from === 'shop' ? `<h2>${waiting(r) ? 'Помощник спросил клиента' : 'Помощник уточняет данные'}</h2><p class="note">Ждём: ${left}. Подбор начнётся сам, когда клиент ответит. Известное значение можно вписать выше.</p>`
+      : `<h2>Не хватает данных</h2><p class="note">Нужны: ${left}.</p>${btn('ask', 'Спросить клиента', 'go')}`) + '</div>';
+  }
   else {
     const res = v.res;
     h += `<div class="block"><h2>${res.picks.length ? `Подобрано ${res.picks.length} из ${res.total} моделей` : 'Подходящих моделей нет'}</h2>`;
@@ -201,6 +218,7 @@ document.addEventListener('click', async e => {
   }
   if (a === 'send') { if (!r.draft.trim()) return say('Письмо пустое.'); send(r); }
   if (a === 'reply') { r.replied = true; answer(r, $('#reply').value); }
+  if (a === 'ask') ask(r);
   if (a === 'offer') makeOffer(r);
   if (a === 'approve') { r.done = 'Готово к отправке'; render(); say('Предложение утверждено. В прототипе письмо никуда не уходит.'); }
   if (a === 'copy') navigator.clipboard.writeText(offerText(r)).then(() => say('Текст скопирован.'), () => say('Браузер не разрешил копирование.'));
@@ -225,8 +243,7 @@ document.addEventListener('change', async e => {
     if (!f.options && v) { v = Number(v.replace(/\s/g, '').replace(',', '.')); if (!Number.isFinite(v) || v < f.min || v > f.max) { say(`${f.label}: от ${f.min} до ${f.max} ${f.unit}.`); return render(); } }
     if (v === '') delete r.f[k]; else r.f[k] = { v, q: '', src: 'manager' };
     Object.assign(r, { offer: null, picked: null, done: '' });
-    // После ручной правки вопросы пересобираются по шаблону сразу, без ожидания модели.
-    const ai = S.mode; S.mode = 'rules'; await makeDraft(r); S.mode = ai; render();
+    await makeDraft(r); render(); // правка менеджера сама ничего не отправляет клиенту
   }
   if (t.dataset.pick) { const all = view(r).res.picks.map(c => c.m.id), now = new Set(r.picked || all); t.checked ? now.add(t.dataset.pick) : now.delete(t.dataset.pick); r.picked = all.filter(x => now.has(x)); r.offer = null; r.done = ''; render(); }
   if (t.dataset.extra) { r.extras = t.checked ? [...r.extras, t.dataset.extra] : r.extras.filter(x => x !== t.dataset.extra); r.done = ''; render(); }

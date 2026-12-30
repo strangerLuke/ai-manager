@@ -170,9 +170,9 @@
   }
 
   // Числа в тексте ИИ сверяются с профилем и карточкой товара. Цены и скидки моделью не пишутся вовсе.
-  function guardText(t, allowed) {
+  function guardText(t, allowed, max = 700) {
     if (typeof t !== 'string' || !t.trim()) return 'пустой текст';
-    if (t.length > 700) return 'слишком длинный текст';
+    if (t.length > max) return 'слишком длинный текст';
     if (/₽|руб|скидк|бесплатн|гарантир|вылеч|вылечит/i.test(t)) return 'цена, скидка или обещание';
     const bad = numbers(t).filter(n => !allowed.includes(n));
     return bad.length ? `число ${dec(bad[0])}, которого нет в данных` : '';
@@ -185,11 +185,20 @@
   };
 
   // --- Тексты по шаблону ---
-  function clarifyTemplate(name, miss) {
-    const keys = [...miss.must, ...miss.nice].slice(0, 6);
-    return `Здравствуйте, ${name}! Спасибо за обращение. Чтобы коляска подошла по размеру и прошла в двери, ответьте, пожалуйста, на несколько вопросов:\n\n`
+  // Что спросить в этом сообщении: в первый раз ещё и желательное, дальше только обязательное.
+  const MAX_ASKS = 3; // после стольких сообщений без результата диалог забирает менеджер
+  const askKeys = (miss, round) => (round ? miss.must : [...miss.must, ...miss.nice]).slice(0, 6);
+  // Вопросы уходят клиенту без менеджера, поэтому сообщение ИИ проверяется перед отправкой.
+  function guardQuestions(t, p, count) {
+    const list = Array.from({ length: Math.max(count, 3) }, (_, i) => i + 1);
+    return guardText(t, [...list, ...allowedNumbers(p)], 1800) || ((t.match(/\?/g) || []).length < count ? 'заданы не все вопросы' : '');
+  }
+  function clarifyTemplate(name, miss, round = 0) {
+    const keys = askKeys(miss, round);
+    if (round) return `Спасибо! Осталось уточнить:\n\n${keys.map((k, i) => `${i + 1}. ${FIELDS[k].ask}`).join('\n')}\n\nЕсли измерить не получается, так и напишите, подключу менеджера.`;
+    return `Здравствуйте, ${name}! Я виртуальный помощник магазина. Чтобы коляска подошла по размеру и прошла в двери, ответьте, пожалуйста, на несколько вопросов:\n\n`
       + keys.map((k, i) => `${i + 1}. ${FIELDS[k].ask}`).join('\n')
-      + '\n\nЕсли что-то сложно измерить, напишите, подскажем по телефону. После ответа пришлю 2–3 подходящие модели с ценами.';
+      + '\n\nЕсли что-то сложно измерить, напишите, подключу менеджера. После ответа менеджер пришлёт 2–3 подходящие модели с ценами.';
   }
   function proposalTemplate(name, p, picks) {
     const why = c => {
@@ -214,6 +223,6 @@
   }
   const specialistText = (name) => `Здравствуйте, ${name}! Спасибо, что написали. В вашей ситуации коляску важно подобрать вместе со специалистом: он поможет снять мерки и определит, какая поддержка нужна при посадке. Поэтому я не буду советовать модель по переписке.\n\nПередаю заявку на консультацию. Напишите, пожалуйста, удобное время для звонка, ваш город и есть ли рекомендации врача или ИПРА.`;
 
-  const api = { RULES, FIELDS, val, money, dec, missing, escalation, pickSeat, check, match, reasons, parseByRules, verifyFields, numbers, guardText, allowedNumbers, clarifyTemplate, proposalTemplate, noMatchText, specialistText };
+  const api = { RULES, FIELDS, val, money, dec, missing, escalation, pickSeat, check, match, reasons, parseByRules, verifyFields, numbers, guardText, allowedNumbers, MAX_ASKS, askKeys, guardQuestions, clarifyTemplate, proposalTemplate, noMatchText, specialistText };
   if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;
 })(this);
