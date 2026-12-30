@@ -1,7 +1,7 @@
 {
 const E = Engine, F = E.FIELDS, $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const blank = { f: null, dropped: [], how: '', draft: null, offer: null, picked: null, extras: [], done: '', log: [], chosen: '', note: '', asks: 0, busy: '', rev: 0, human: false };
+const blank = { f: null, dropped: [], how: '', draft: null, offer: null, picked: null, extras: [], done: '', log: [], chosen: '', note: '', asks: 0, sent: '', busy: '', rev: 0, human: false };
 const fresh = d => ({ ...blank, id: 'd' + d.crmId, reply: '', channel: 'Заявка', ...d, log: [], msgs: d.text ? [{ from: 'client', text: d.text }] : [], lastId: 0, loaded: false });
 const ownBlank = () => ({ ...blank, id: 'own', name: 'Своя заявка', channel: 'Вручную', topic: 'Введите любой текст', text: '', reply: '', msgs: [], log: [], extras: [], loaded: true });
 let S = { cur: '', mode: 'yandex', reqs: [], typed: {} };
@@ -169,9 +169,17 @@ async function makeOffer(r) {
   if (rev !== r.rev) { render(r); return makeOffer(r); } // менеджер успел изменить данные: собираем заново
   r.offer = offer; r.no = r.no || offerNo(r); r.done = ''; render(r);
 }
+// Одно подтверждение: предложение уходит клиенту в чат и записывается в сделку.
+const canSend = r => !svc.live || !!r.crmId && svc.status.crm.send;
 async function approve(r) {
-  if (r.crmId && !await comment(r, `Коммерческое предложение № ${r.no}`, `${offerText(r)}\n\nДанные клиента\n${profileText(r)}`)) return;
-  r.done = 'Предложение утверждено'; render(r); say(r.crmId ? `Предложение записано в сделку (${crmName()}).` : 'Предложение утверждено.');
+  const text = offerText(r); let fail = '';
+  if (canSend(r) && r.sent !== text) { // при повторе после сбоя записи второй раз клиенту не пишем
+    fail = await deliver(r, text);
+    if (!fail) { r.sent = text; r.msgs.push({ from: 'shop', text }); if (r.crmId) addLog(r, 'Предложение отправлено в чат клиента'); }
+  }
+  if (r.crmId && !await comment(r, `Коммерческое предложение № ${r.no}`, `${text}\n\nДанные клиента\n${profileText(r)}`)) return render(r);
+  r.done = 'Предложение утверждено'; render(r);
+  tell(r, fail ? `Клиенту не ушло: ${fail}. Скопируйте текст и отправьте сами.` : canSend(r) ? `Предложение отправлено клиенту${svc.live ? '' : ' (имитация)'}.` : 'Предложение утверждено. Скопируйте текст и отправьте клиенту.');
 }
 async function choose(r, id) {
   const m = catalog.find(x => x.id === id);
@@ -272,7 +280,7 @@ function renderWork(r, v) {
     if (res.picks.length) h += `<div class="row">${extras(v.p).map(a => `<label class="row" style="margin:0"><input type="checkbox" id="ex-${a.id}" data-extra="${a.id}"${r.extras.includes(a.id) ? ' checked' : ''}> ${a.name}, ${E.money(a.price)}</label>`).join('')}</div><div class="row">${btn('offer', r.offer ? 'Составить заново' : 'Составить предложение', r.offer ? '' : 'go', !v.picks.length)}</div>`;
     h += '</div>';
     if (r.offer && v.picks.length) h += `<div class="block" id="offer"><h2>Предложение клиенту</h2><p class="note">${r.offer.by === 'ai' ? 'Пояснения написал ИИ. Цены и характеристики подставлены из каталога.' : 'Имитация YandexGPT: текст собран по шаблону. Цены и характеристики из каталога.'} Абзацы можно править прямо в листе.${r.offer.notes.length ? ` <span class="warn">Проверка заменила фрагменты шаблоном (${esc(r.offer.notes.join('; '))}).</span>` : ''}</p>${sheet(r, true)}
-      <div class="row">${r.done ? '<b>Утверждено менеджером</b>' : btn('approve', r.crmId ? 'Утвердить и записать в сделку' : 'Утвердить', 'go')}${btn('copy', 'Скопировать текст письма')}${btn('save', 'Скачать предложение')}</div>${r.done && r.crmId ? r.chosen ? `<p class="row"><b>В сделке: ${esc(r.chosen)}</b></p>` : `<div class="row"><span>Что выбрал клиент?</span>${v.picks.map(c => `<button data-choose="${c.m.id}"${r.busy ? ' disabled' : ''}>${esc(c.m.name)}</button>`).join('')}</div>` : ''}</div>`;
+      <div class="row">${r.done ? '<b>Утверждено менеджером</b>' : btn('approve', canSend(r) ? 'Утвердить и отправить клиенту' : r.crmId ? 'Утвердить и записать в сделку' : 'Утвердить', 'go')}${btn('copy', 'Скопировать текст письма')}${btn('save', 'Скачать предложение')}</div>${r.done && r.crmId ? r.chosen ? `<p class="row"><b>В сделке: ${esc(r.chosen)}</b></p>` : `<div class="row"><span>Что выбрал клиент?</span>${v.picks.map(c => `<button data-choose="${c.m.id}"${r.busy ? ' disabled' : ''}>${esc(c.m.name)}</button>`).join('')}</div>` : ''}</div>`;
   }
   return h;
 }
