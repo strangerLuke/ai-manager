@@ -8,7 +8,7 @@ function chairSvg(type) {
     + `<path d="M62 ${back}L68 84H140L152 122H172" stroke="currentColor" stroke-width="6"/>`
     + (ac ? '' : `<path d="M62 ${back}H44" stroke="currentColor" stroke-width="7"/><path d="M70 60H120V84" stroke="currentColor" stroke-width="5"/>`)
     + `<path d="M68 84L${cx} ${cy}M136 84L${fx - 6} ${138 - r}" stroke="currentColor" stroke-width="5"/>`
-    + `<path d="M70 76H136" stroke="#ffd21f" stroke-width="12"/><path d="M${ac ? 69 : 68} ${back + 8}L72 68" stroke="#ffd21f" stroke-width="9"/>`
+    + `<path d="M70 76H136" stroke="#ffbb00" stroke-width="12"/><path d="M${ac ? 69 : 68} ${back + 8}L72 68" stroke="#ffbb00" stroke-width="9"/>`
     + (el ? `<path d="M88 94h38v20H88z" fill="currentColor"/><path d="M116 60l4-14" stroke="currentColor" stroke-width="5"/><circle cx="121" cy="44" r="4" fill="currentColor"/>` : '')
     + spokes + wheel(cx, cy, R) + wheel(fx - 6, 138 - r, r) + `</g></svg>`;
 }
